@@ -61,7 +61,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <!-- 載入順序：設定 → 站點圖層 → 站點圖表（相依圖層）→ 方案圖表 → 方案面板（相依方案圖表）→ 外掛 → 地圖本體 → 測試（正式上線可移除 test.js） -->
+  <!-- 載入順序：設定 → 站點圖層 → 站點圖表 → 方案圖表 → 方案面板 → 外掛 → 地圖本體 → 路線推薦 → 測試（正式上線可移除 test*.js） -->
   <script src="config.js"></script>
   <script src="stations-layer.js"></script>
   <script src="station-chart.js"></script>
@@ -69,6 +69,8 @@
   <script src="plans-panel.js"></script>
   <script src="youbike-plugin.js"></script>
   <script src="map.js"></script>
+  <script src="recommend.js"></script>
   <script src="test.js"></script>
+  <script src="test-recommend.js"></script>
 </body>
 </html>
