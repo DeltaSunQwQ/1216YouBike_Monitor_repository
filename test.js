@@ -535,3 +535,129 @@
     offline4d: offline4d, live4d: live4d
   };
 })();
+// ===================== 4e 圖表測試（貼在 test.js 最後）=====================
+// 在瀏覽器 Console 執行：runChartTests()　全部離線，不呼叫 GAS／ORS。
+// 假設：StationChart 的 options.request(body, signal) 回傳「解析後 history 物件」的 Promise，
+//       與 station-chart.js 檔頭註解一致；若你原本的 4c 測試用的是別的假資料寫法，請沿用那個。
+
+function tc4e_check_(name, actual, expected) {
+  var ok = JSON.stringify(actual) === JSON.stringify(expected);
+  console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '｜實際=' + JSON.stringify(actual) + '｜預期=' + JSON.stringify(expected)));
+  return ok;
+}
+
+function tc4e_host_() {
+  var d = document.createElement('div');
+  d.style.cssText = 'position:absolute;left:-9999px;top:0;width:360px;';
+  document.body.appendChild(d);
+  return d;
+}
+
+function tc4e_wait_(cond, ms) {
+  return new Promise(function (resolve) {
+    var t0 = Date.now();
+    (function poll() {
+      if (cond() || Date.now() - t0 > (ms || 2000)) return resolve(cond());
+      setTimeout(poll, 20);
+    })();
+  });
+}
+
+/**
+ * 【測試 4e-1】站點圖表：階梯圖 ⇄ 柱狀圖切換
+ * 假資料 3 筆：00:05（可借10/可還10）、01:00（可借0/可還20）、03:00（停用）；isToday=false。
+ * 預期：全部 PASS —— 預設階梯圖（3 點）；切柱狀圖後為 3 組資料、13 格（00:00–03:15 之前）；
+ *      第 1 格 x=7.5；第 5 格（01:00–01:15）可借 0／可還 20；第 13 格停止服務 20；
+ *      切換過程 requestCount 仍為 1（不重新請求）；destroy 後容器清空。
+ */
+function tc4e_stationChartModes() {
+  var host = tc4e_host_(), ok = true;
+  var fake = {
+    ok: true, sno: 'T1', sna: 'YouBike2.0_測試站', city: '臺北市', sarea: '中正區',
+    total: 20, date: '2000-01-01', isToday: false, note: '',
+    points: [
+      { hhmm: '0005', time: '00:05', rent: 10, ret: 10, off: 0, act: 1 },
+      { hhmm: '0100', time: '01:00', rent: 0, ret: 20, off: 0, act: 1 },
+      { hhmm: '0300', time: '03:00', rent: 0, ret: 0, off: 20, act: 0 }
+    ]
+  };
+  var st = { sno: 'T1', sna: 'YouBike2.0_測試站', total: 20, rent: 10, ret: 10, off: 0, act: 1, time: '00:05' };
+  var sc = new StationChart(host, {
+    dwellMs: 0,
+    request: function () { return Promise.resolve(fake); }
+  });
+  sc.select(st);
+  return tc4e_wait_(function () { return sc.getChartInfo().points > 0; }).then(function () {
+    var a = sc.getChartInfo();
+    ok = tc4e_check('預設為階梯圖', [a.mode, a.type, a.points], ['step', 'line', 3]) && ok;
+
+    sc.setMode('bar');
+    var b = sc.getChartInfo();
+    ok = tc4e_check('柱狀圖：類型與資料組數', [b.mode, b.type, b.datasets], ['bar', 'bar', 3]) && ok;
+    ok = tc4e_check('柱狀圖：格數', b.points, 13) && ok;
+    var ds = sc.chart.data.datasets;
+    ok = tc4e_check('第 1 格位置 x=7.5', ds[0].data[0].x, 7.5) && ok;
+    ok = tc4e_check('01:00 格 可借／可還', [ds[0].data[4].y, ds[1].data[4].y], [0, 20]) && ok;
+    ok = tc4e_check('03:00 格 停止服務', ds[2].data[12].y, 20) && ok;
+
+    sc.setMode('step');
+    ok = tc4e_check('切回階梯圖', [sc.getChartInfo().type, sc.getChartInfo().points], ['line', 3]) && ok;
+    ok = tc4e_check('切換未重新請求', sc.requestCount, 1) && ok;
+
+    sc.destroy();
+    ok = tc4e_check('destroy 後容器清空', host.innerHTML, '') && ok;
+    document.body.removeChild(host);
+    console.log(ok ? '全部通過' : '有項目失敗，請看上方 FAIL');
+    return ok;
+  });
+}
+
+/**
+ * 【測試 4e-2】方案圖表：價格顏色、兩種模式、點線選取
+ * 方案 A（10 元，20 分，折線 3 點）、B（20 元，15 分，2 點）。
+ * 預期：全部 PASS —— 最快模式畫 A、B；10 元顏色比 20 元淺；線段中點命中 A；
+ *      遠離線的空白處為 null；模擬點擊（沒點到資料點）會呼叫 onSelect('A')；
+ *      「目前價格」模式選 20 元只畫 B，且選取 A 時補畫一條虛線（共 2 條）。
+ */
+function tc4e_plansChartHit() {
+  var host = tc4e_host_(), ok = true, picked = [];
+  var plans = [
+    { id: 'A', price: 10, minutes: 20, km: 5, swaps: 1, points: [[0, 0], [10, 2], [20, 5]] },
+    { id: 'B', price: 20, minutes: 15, km: 5, swaps: 0, points: [[0, 0], [15, 5]] }
+  ];
+  var pc = new PlansChart(host, { onSelect: function (id) { picked.push(id); } });
+  pc.setPlans(plans);
+
+  ok = tc4e_check('最快模式畫出的方案', pc.getVisibleIds(), ['A', 'B']) && ok;
+  var L = function (c) { return Number(/(\d+)%\)$/.exec(c)[1]); };
+  ok = tc4e_check('越貴顏色越深', L(pc.getColor(10)) > L(pc.getColor(20)), true) && ok;
+
+  var mid = pc.getPixelFor(15, 3.5);                  // A 第二段（10,2）→（20,5）的中點
+  ok = tc4e_check('線段中點命中 A', pc.hitTest(mid.x, mid.y), 'A') && ok;
+  var blank = pc.getPixelFor(18, 0);
+  ok = tc4e_check('空白處不命中', pc.hitTest(blank.x, blank.y), null) && ok;
+
+  pc.chart.options.onClick({ x: mid.x, y: mid.y }, [], pc.chart);   // 模擬「沒點到資料點、點在線上」
+  ok = tc4e_check('點線觸發 onSelect', picked, ['A']) && ok;
+
+  pc.setMode('price');
+  pc.setPrice(20);
+  ok = tc4e_check('目前價格模式只畫 20 元', pc.getVisibleIds(), ['B']) && ok;
+  pc.setSelected('A');
+  ok = tc4e_check('選取非可見方案補畫虛線', pc.getDatasetCount(), 2) && ok;
+
+  pc.destroy();
+  document.body.removeChild(host);
+  console.log(ok ? '全部通過' : '有項目失敗，請看上方 FAIL');
+  return Promise.resolve(ok);
+}
+
+/** 4e 全部測試 */
+function runChartTests() {
+  return tc4e_stationChartModes().then(function (a) {
+    return tc4e_plansChartHit().then(function (b) {
+      console.log(a && b ? '=== 4e 圖表測試全部通過 ===' : '=== 有測試失敗，請看上方 FAIL ===');
+      return a && b;
+    });
+  });
+}
