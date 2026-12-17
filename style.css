@@ -188,3 +188,8 @@ h2 { font-size: 16px; margin: 0 0 8px; }
   #map { flex: none; width: 100%; height: 55vh; }
   #sidebar { flex: none; overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
 }
+/* ===== 4e：站點圖表切換（階梯圖／柱狀圖）===== */
+.sc-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.sc-chart-head .sc-chart-title { margin-bottom: 0; }
+.sc-modes { display: flex; gap: 10px; font-size: 12px; }
+.sc-modes label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
