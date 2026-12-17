@@ -114,6 +114,73 @@ h2 { font-size: 16px; margin: 0 0 8px; }
 .sc-chart-wrap { position: relative; height: 190px; }
 .sc-note { margin: 6px 0 0; min-height: 18px; }
 
+/* ===== 4d：路徑推薦面板 ===== */
+.pp-status { margin: 0 0 8px; font-size: 13px; }
+.pp-status[hidden], .pp-result[hidden], .pp-main[hidden], .pp-chart[hidden],
+.pp-directs[hidden], .pp-recommend[hidden], .pp-rec-msg[hidden] { display: none; }
+.pp-status.pp-info { color: var(--blue); }
+.pp-status.pp-warn { color: #b06000; }
+.pp-status.pp-error { color: var(--danger); }
+.pp-meta { margin: 0 0 8px; }
+.pp-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.pp-tab {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff;
+  font-size: 13px; cursor: pointer; color: var(--text);
+}
+.pp-tab small { color: var(--muted); }
+.pp-tab.pp-on { border-color: var(--blue); background: #e8f0fe; font-weight: 600; }
+.pp-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.pp-table-wrap { overflow-x: auto; }
+.pp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pp-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.pp-table td { padding: 5px 4px; border-bottom: 1px solid #eceff1; vertical-align: top; }
+.pp-table .pp-c { text-align: center; font-weight: 700; white-space: nowrap; }
+.pp-row { cursor: pointer; }
+.pp-row:hover { background: #f1f3f4; }
+.pp-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.pp-row.pp-sel { background: #e8f0fe; }
+.pp-leg { white-space: nowrap; line-height: 1.5; }
+.pp-b, .pp-r {
+  display: inline-block; min-width: 16px; padding: 0 3px; margin-right: 2px; border-radius: 3px;
+  color: #fff; font-size: 11px; text-align: center;
+}
+.pp-b { background: #00897b; }
+.pp-r { background: #5e35b1; }
+.pp-arrow { color: var(--muted); }
+.pp-hint { margin: 6px 0 0; font-size: 12px; }
+.pp-detail { margin: 10px 0; }
+.pp-dh { font-size: 13px; margin-bottom: 4px; }
+.pp-segs { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.pp-segs li { margin: 3px 0; line-height: 1.5; }
+.pp-segs i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.pp-chart { margin-top: 10px; }
+.pp-directs { margin-top: 12px; }
+.pp-directs h3 { font-size: 14px; margin: 0 0 6px; }
+.pp-recommend { margin-top: 12px; }
+.pp-rec-msg { margin: 6px 0 0; }
+
+/* 4d：折線圖 */
+.pc-modes { display: flex; gap: 14px; font-size: 13px; margin-bottom: 6px; }
+.pc-modes label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.pc-wrap { position: relative; height: 220px; }
+.pc-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; font-size: 12px; }
+.pc-lg { display: inline-flex; align-items: center; gap: 4px; }
+.pc-lg i { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+.pc-lg.pc-on { font-weight: 700; }
+.pc-lg.pc-dim { opacity: .45; }
+.pc-hint { margin-left: auto; }
+.pc-note { margin: 4px 0 0; }
+
+/* 4d：地圖上的借／還站標記 */
+.pl-pin { background: none; border: 0; }
+.pl-pin span {
+  display: flex; width: 24px; height: 24px; border-radius: 50%; align-items: center; justify-content: center;
+  color: #fff; font-size: 12px; font-weight: 700; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45);
+}
+.pl-borrow span { background: #00897b; }
+.pl-return span { background: #5e35b1; }
+
 /* 手機：側板移到地圖下方，整頁捲動 */
 @media (max-width: 768px) {
   html, body { height: auto; }
