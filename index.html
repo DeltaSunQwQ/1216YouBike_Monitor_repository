@@ -60,8 +60,11 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <!-- 載入順序：設定 → 外掛 → 地圖本體 → 測試（正式上線可移除 test.js） -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <!-- 載入順序：設定 → 站點圖層 → 站點圖表（相依圖層）→ 外掛 → 地圖本體 → 測試（正式上線可移除 test.js） -->
   <script src="config.js"></script>
+  <script src="stations-layer.js"></script>
+  <script src="station-chart.js"></script>
   <script src="youbike-plugin.js"></script>
   <script src="map.js"></script>
   <script src="test.js"></script>
