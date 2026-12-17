@@ -4,6 +4,8 @@
  *   YouBikeTest.live()       實機測試：呼叫 GAS 一次 route（耗 ORS 1 次）
  *   YouBikeTest.offline4c()  【4c】離線測試：狀態分類、300ms 停留、快取、視野內才畫（假資料，不連網）
  *   YouBikeTest.live4c()     【4c】實機測試：連 GAS 讀 stations / history（不耗 ORS）
+ *   YouBikeTest.offline4d()  【4d】離線測試：價格分頁、表格、折線圖、地圖繪製、快取、錯誤訊息（假資料，不連網）
+ *   YouBikeTest.live4d()     【4d】實機測試：連 GAS 呼叫 plan 與 segment（耗 ORS，見函式說明）
  */
 (function () {
   'use strict';
@@ -32,6 +34,7 @@
    * 預期：全部 PASS，最後印出「全部通過」。
    * 涵蓋：初始按鈕狀態、台灣範圍外座標被擋、交換起終點、
    *       以假事件驗證「路徑推薦」啟用／可開關／路線清除時自動收合、兩顆按鈕互不影響。
+   * （4d 起：開啟「路徑推薦」會呼叫 plan，所以這裡先把請求換成假資料，確保不耗 ORS）
    */
   function offline() {
     var app = window.YouBikeApp, ok = true;
@@ -61,6 +64,10 @@
     app.map.fire('youbike:routecreated', { route: fake });
     ok = check('有路線：路徑推薦可按', btn('recommend').disabled, false) && ok;
 
+    var savedOverride = app.plugin.requestOverride;                       // 4d：假請求，不連網
+    app.plugin.requestOverride = function () {
+      return Promise.resolve({ ok: true, plans: [], directs: [], meta: { note: '離線測試' } });
+    };
     btn('recommend').click();
     ok = check('點擊後路徑推薦展開', [app.plugin.isOpen('recommend'), panelHidden('recommend')], [true, false]) && ok;
     btn('stations').click();
@@ -71,6 +78,7 @@
     app.map.fire('youbike:routecleared');
     ok = check('路線清除：路徑推薦停用', btn('recommend').disabled, true) && ok;
     ok = check('路線清除：路徑推薦自動收合', [app.plugin.isOpen('recommend'), panelHidden('recommend')], [false, true]) && ok;
+    app.plugin.requestOverride = savedOverride;
 
     app.clearAll();
     console.log(ok ? '全部通過' : '有項目失敗，請看上方 FAIL');
@@ -264,5 +272,266 @@
     });
   }
 
-  window.YouBikeTest = { offline: offline, live: live, offline4c: offline4c, live4c: live4c };
+  // ====================== 4d 測試 ======================
+
+  /** 從 'hsl(210, 78%, 42%)' 取出亮度數字 */
+  function lightnessOf(c) { var m = /(\d+)%\)\s*$/.exec(c); return m ? Number(m[1]) : NaN; }
+
+  /**
+   * 【4d 離線測試】不連網、不耗任何額度（回傳 Promise<boolean>）
+   * 預期：全部 PASS，最後印出「全部通過」。
+   *  A 載入與畫面：載入中訊息、「路線推薦」按鈕算完才出現、價格分頁 [0,10,20]、
+   *    表格列數、直達參考、資料時間、越貴顏色越深、折線圖兩種模式（需 Chart.js）
+   *  B 選取方案：標記數／步行虛線數／各段實線數正確；同一段不重複請求（快取）；
+   *    點別的價格的方案會自動切分頁；點直達參考不切分頁
+   *  C destroy：側板清空、地圖圖層移除
+   *  D 前端快取：同一組起終點不重複呼叫 plan
+   *  E 無方案與錯誤訊息（含限流訊息）
+   *  F 與外掛整合：開啟／清除路線時的掛載與移除、「路線推薦」按鈕事件
+   */
+  function offline4d() {
+    var ok = true, app = window.YouBikeApp, PP = window.PlansPanel, PC = window.PlansChart;
+    app.clearAll();
+    PP.clearCache();
+
+    var route = { origin: { lat: 25.0478, lng: 121.5170 }, dest: { lat: 25.0173, lng: 121.5397 },
+                  speedRatio: 1, coords: [], km: 4.5, apiMinutes: 18, personalMinutes: 18 };
+    var S = {
+      S1: { sno: 'S1', sna: 'YouBike2.0_甲站', lat: 25.0450, lng: 121.5180 },
+      S2: { sno: 'S2', sna: 'YouBike2.0_乙站', lat: 25.0350, lng: 121.5250 },
+      S2b: { sno: 'S2b', sna: 'YouBike2.0_乙旁站', lat: 25.0352, lng: 121.5252 },
+      S3: { sno: 'S3', sna: 'YouBike2.0_丙站', lat: 25.0250, lng: 121.5320 }
+    };
+    function st(k, role) { return Object.assign({}, S[k], { role: role }); }
+    function mkPlan(id, price, minutes, km, swaps, swapType, keys, points) {
+      var stations = [], segments = [];
+      for (var i = 0; i < keys.length; i += 2) {
+        stations.push(st(keys[i], 'borrow'), st(keys[i + 1], 'return'));
+        segments.push({ from: keys[i], to: keys[i + 1], apiSec: 600, minutes: 10, fee: 0 });
+      }
+      return { id: id, price: price, minutes: minutes, km: km, swaps: swaps, swapType: swapType,
+               stations: stations, points: points, category: swaps ? 'split' : 'direct',
+               isFreePlan: price === 0, segments: segments };
+    }
+    var plans = [
+      mkPlan('P0-1', 0, 40, 5.2, 1, 'SAME_STATION', ['S1', 'S2', 'S2', 'S3'], [[0, 0], [2, 0], [14, 2.5], [25, 2.5], [37, 5], [40, 5.2]]),
+      mkPlan('P0-2', 0, 41.5, 5.1, 1, 'NEARBY_STATION', ['S1', 'S2', 'S2b', 'S3'], [[0, 0], [2, 0], [14, 2.5], [17, 2.6], [39, 5], [41.5, 5.1]]),
+      mkPlan('P10-1', 10, 33, 5.1, 0, 'NONE', ['S1', 'S3'], [[0, 0], [1, 0], [32, 5], [33, 5.1]]),
+      mkPlan('P20-1', 20, 30, 5.0, 0, 'NONE', ['S1', 'S3'], [[0, 0], [1, 0], [29, 5], [30, 5]])
+    ];
+    var directs = [mkPlan('DIRECT', 10, 33, 5.1, 0, 'NONE', ['S1', 'S3'], [[0, 0], [1, 0], [32, 5], [33, 5.1]])];
+
+    var calls = { plan: 0, segment: 0 };
+    var fakeReq = function (body) {
+      if (body.action === 'plan') {
+        calls.plan++;
+        return new Promise(function (resolve) {
+          setTimeout(function () {
+            resolve({ ok: true, plans: plans, directs: directs,
+                      meta: { dataAt: '2026-12-17 10:00:00', candidates: 12, cached: false, note: '' } });
+          }, 80);
+        });
+      }
+      if (body.action === 'segment') {
+        calls.segment++;
+        return Promise.resolve({ ok: true, coords: [[body.from.lat, body.from.lng], [body.to.lat, body.to.lng]],
+                                 km: 1.2, apiMinutes: 6 });
+      }
+      return Promise.resolve({ ok: false, error: 'unknown action' });
+    };
+
+    var host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px';
+    document.body.appendChild(host);
+    var panel = new PP(host, app.map, { request: fakeReq, route: route });
+    var loadP = panel.load();
+    var q = function (sel) { return Array.prototype.slice.call(host.querySelectorAll(sel)); };
+    var di = function () { var d = panel.getDrawnInfo(); return [d.markers, d.walks, d.segs, d.segFail]; };
+
+    // --- A：載入中 ---
+    ok = check('A0 載入中顯示訊息', [/正在計算/.test(panel.getStatus().text), host.querySelector('.pp-result').hidden], [true, true]) && ok;
+
+    return loadP.then(function () {
+      ok = check('A1 價格分頁', q('.pp-tab').map(function (t) { return t.getAttribute('data-price'); }), ['0', '10', '20']) && ok;
+      ok = check('A2 預設 0 元：兩列', q('.pp-main .pp-table tbody tr').length, 2) && ok;
+      ok = check('A3 「路線推薦」按鈕算完後才出現', host.querySelector('.pp-recommend').hidden, false) && ok;
+      ok = check('A4 直達參考 1 列', q('.pp-directs tbody tr').length, 1) && ok;
+      ok = check('A5 顯示資料時間', host.querySelector('.pp-meta').textContent.indexOf('2026-12-17 10:00:00') >= 0, true) && ok;
+      var col = PC.priceColors([0, 10, 20]);
+      ok = check('A6 越貴顏色越深', lightnessOf(col[0]) > lightnessOf(col[10]) && lightnessOf(col[10]) > lightnessOf(col[20]), true) && ok;
+      ok = check('A7 預設模式：各價格最快', panel.chart.getVisibleIds(), ['P0-1', 'P10-1', 'P20-1']) && ok;
+      if (window.Chart) ok = check('A8 折線數 = 3', panel.chart.getDatasetCount(), 3) && ok;
+      ok = check('A9 切到 10 元：一列', [panel.setPrice(10), q('.pp-main .pp-table tbody tr').length], [true, 1]) && ok;
+      panel.chart.setMode('price');
+      ok = check('A10 「目前價格全部」：10 元', panel.chart.getVisibleIds(), ['P10-1']) && ok;
+      panel.setPrice(0);
+      ok = check('A11 「目前價格全部」：0 元', panel.chart.getVisibleIds(), ['P0-1', 'P0-2']) && ok;
+      panel.chart.setMode('best');
+
+      // --- B：選取方案 ---
+      panel.select('P0-1');
+      return wait(80);
+    }).then(function () {
+      ok = check('B1 P0-1：[標記,步行虛線,實線,失敗]（同站換車不畫步行）', di(), [4, 2, 2, 0]) && ok;
+      ok = check('B2 P0-1：segment 請求 2 次', panel.segRequestCount, 2) && ok;
+      panel.select('P0-1');
+      return wait(80);
+    }).then(function () {
+      ok = check('B3 重複選同一方案：不再請求', [panel.segRequestCount, di()], [2, [4, 2, 2, 0]]) && ok;
+      panel.select('P0-2');
+      return wait(80);
+    }).then(function () {
+      ok = check('B4 P0-2（鄰站換車）：步行虛線 3 條', di(), [4, 3, 2, 0]) && ok;
+      ok = check('B5 第一段已快取，只新增 1 次請求', panel.segRequestCount, 3) && ok;
+      ok = check('B6 表格只有 P0-2 被標示選取', q('.pp-main .pp-sel').map(function (t) { return t.getAttribute('data-id'); }), ['P0-2']) && ok;
+      if (window.Chart) ok = check('B7 選到非最快方案：補畫虛線（折線數 4）', panel.chart.getDatasetCount(), 4) && ok;
+      panel.select('DIRECT');
+      return wait(80);
+    }).then(function () {
+      ok = check('B8 直達參考：不切換分頁，畫 1 段', [panel.getCurrentPrice(), di()], [0, [2, 2, 1, 0]]) && ok;
+      ok = check('B9 新增 1 次請求（甲→丙）', panel.segRequestCount, 4) && ok;
+      panel.select('P20-1');
+      return wait(80);
+    }).then(function () {
+      ok = check('B10 點 20 元方案：自動切到 20 元分頁', [panel.getCurrentPrice(), panel.getSelectedId()], [20, 'P20-1']) && ok;
+      ok = check('B11 同一段（甲→丙）走快取：請求數不變', [panel.segRequestCount, di()], [4, [2, 2, 1, 0]]) && ok;
+      ok = check('B12 詳情顯示各段', host.querySelectorAll('.pp-segs li').length, 1) && ok;
+
+      // --- C：destroy ---
+      panel.destroy();
+      ok = check('C1 destroy 後側板清空、圖層移除', [host.innerHTML, app.map.hasLayer(panel.group)], ['', false]) && ok;
+      document.body.removeChild(host);
+
+      // --- D：前端快取 ---
+      var host2 = document.createElement('div');
+      host2.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px';
+      document.body.appendChild(host2);
+      var panel2 = new PP(host2, app.map, { request: fakeReq, route: route });
+      return panel2.load().then(function () {
+        ok = check('D1 相同起終點 5 分鐘內不重複呼叫 plan', [calls.plan, host2.querySelectorAll('.pp-tab').length], [1, 3]) && ok;
+        panel2.destroy();
+        document.body.removeChild(host2);
+
+        // --- E：無方案與錯誤 ---
+        PP.clearCache();
+        var h3 = document.createElement('div');
+        document.body.appendChild(h3);
+        var p3 = new PP(h3, app.map, { route: route, request: function () {
+          return Promise.resolve({ ok: true, plans: [], directs: [], meta: { note: '起點或終點步行範圍內沒有可借／可還站點' } });
+        } });
+        return p3.load().then(function () {
+          ok = check('E1 無方案：顯示後端說明，不顯示結果與按鈕',
+            [p3.getStatus().text, h3.querySelector('.pp-result').hidden, h3.querySelector('.pp-recommend').hidden],
+            ['起點或終點步行範圍內沒有可借／可還站點', true, true]) && ok;
+          p3.destroy();
+          PP.clearCache();
+          var p4 = new PP(h3, app.map, { route: route, request: function () {
+            return Promise.resolve({ ok: false, error: '目前查詢人數較多，請約 1 分鐘後再試', code: 'RATE_LIMIT' });
+          } });
+          return p4.load().then(function () {
+            ok = check('E2 限流訊息顯示給使用者', [p4.getStatus().type, /1 分鐘/.test(p4.getStatus().text)], ['error', true]) && ok;
+            ok = check('E3 錯誤時沒有「路線推薦」按鈕', h3.querySelector('.pp-recommend').hidden, true) && ok;
+            p4.destroy();
+            document.body.removeChild(h3);
+          });
+        });
+      });
+    }).then(function () {
+      // --- F：與外掛整合 ---
+      app.clearAll();
+      PP.clearCache();
+      var plug = app.plugin, got = null;
+      var onRec = function (e) { got = e; };
+      plug.requestOverride = fakeReq;
+      app.map.fire('youbike:routecreated', { route: route });
+      plug.open('recommend');
+      return wait(400).then(function () {
+        var scope = '.yb-panel[data-panel="recommend"] ';
+        ok = check('F1 開啟後掛載並顯示 3 個價格分頁',
+          [!!plug.recommendUi, document.querySelectorAll(scope + '.pp-tab').length], [true, 3]) && ok;
+        app.map.on('youbike:recommendrequest', onRec);
+        document.querySelector(scope + '.pp-recommend').click();
+        app.map.off('youbike:recommendrequest', onRec);
+        ok = check('F2 「路線推薦」發出事件並帶入方案', [!!got, got && got.plans.length], [true, 4]) && ok;
+        var grp = plug.recommendUi.panel.group;
+        app.map.fire('youbike:routecleared');
+        ok = check('F3 路線清除：卸載、收合、圖層移除',
+          [plug.recommendUi, plug.isOpen('recommend'), app.map.hasLayer(grp)], [null, false, false]) && ok;
+        plug.requestOverride = null;
+        app.clearAll();
+        app.map.setView([25.033, 121.5654], 12, { animate: false });
+        console.log(ok ? '全部通過' : '有項目失敗，請看上方 FAIL');
+        return ok;
+      });
+    });
+  }
+
+  /**
+   * 【4d 實機測試】連 GAS（會耗 ORS：route 1 次、plan 3 次、每個新的 segment 1 次；
+   *  相同起終點在後端快取期間內不再耗用）
+   * 流程：台北車站 → 台大，規劃路線 → 開啟「路徑推薦」→ 等 plan 回來 → 印出所有方案 →
+   *       選第一個方案，等各段畫完。
+   * 預期：
+   *  - 每個方案一行：編號、價格、耗時、公里、換車次數與方式、借還站，請與表格對照
+   *  - 同一價格內耗時由小到大；0 元方案 isFreePlan 皆為 true；points 首點 [0,0]、末點公里 ≈ 方案公里
+   *  - 選取後地圖出現借／還標記、虛線步行、彩色各段；實線段數 = 段數，失敗段數 = 0
+   *  - 側板有價格分頁、表格、折線圖與「路線推薦」按鈕；全部 PASS
+   *  （若出現限流訊息，等 1 分鐘再試）
+   */
+  function live4d() {
+    var app = window.YouBikeApp, p = app.plugin, ok = true;
+    app.clearAll();
+    window.PlansPanel.clearCache();
+    app.setPoint('origin', { lat: 25.0478, lng: 121.5170 });
+    app.setPoint('dest', { lat: 25.0173, lng: 121.5397 });
+    return app.plan().then(function (success) {
+      ok = check('route 規劃成功', success, true) && ok;
+      if (!success) return false;
+      p.open('recommend');
+      var ui = p.recommendUi;
+      if (!ui) { console.log('FAIL 路徑推薦未啟動（請看面板訊息）'); return false; }
+      var panel = ui.panel;
+      return until(function () {
+        return panel.isLoaded() || panel.getStatus().type === 'error' || panel.getStatus().type === 'warn';
+      }, 60000).then(function () {
+        if (!panel.isLoaded()) { console.log('plan 未成功：' + panel.getStatus().text); return false; }
+        var plans = panel.getPlans();
+        ok = check('有方案', plans.length > 0, true) && ok;
+        plans.forEach(function (x) {
+          console.log(x.id + '｜' + x.price + ' 元｜' + x.minutes + ' 分｜' + x.km + ' km｜換車 ' + x.swaps + ' ' + x.swapType + '｜' +
+            x.stations.map(function (s) { return (s.role === 'borrow' ? '借 ' : '還 ') + s.sna.replace('YouBike2.0_', ''); }).join(' → '));
+        });
+        var sortedOk = plans.every(function (x, i, a) {
+          return i === 0 || a[i - 1].price !== x.price || a[i - 1].minutes <= x.minutes;
+        });
+        ok = check('同一價格內耗時由小到大', sortedOk, true) && ok;
+        ok = check('0 元方案皆為全程免費', plans.filter(function (x) { return x.price === 0; }).every(function (x) { return x.isFreePlan; }), true) && ok;
+        ok = check('points 首點 [0,0]，末點公里 ≈ 方案公里', plans.every(function (x) {
+          var f = x.points[0], l = x.points[x.points.length - 1];
+          return f[0] === 0 && f[1] === 0 && Math.abs(l[1] - x.km) < 0.05;
+        }), true) && ok;
+        ok = check('「路線推薦」按鈕已出現', ui.host.querySelector('.pp-recommend').hidden, false) && ok;
+
+        panel.select(plans[0].id);
+        var legs = plans[0].stations.length / 2;
+        return until(function () {
+          var d = panel.getDrawnInfo();
+          return d.segs + d.segFail >= legs;
+        }, 40000).then(function (done) {
+          var d = panel.getDrawnInfo();
+          console.log('地圖繪製：' + JSON.stringify(d) + '｜segment 請求 ' + panel.segRequestCount + ' 次');
+          ok = check('各段已畫完', done, true) && ok;
+          ok = check('實線段數 = 段數、失敗 0', [d.segs, d.segFail], [legs, 0]) && ok;
+          ok = check('借還標記數 = 站數', d.markers, plans[0].stations.length) && ok;
+          console.log(ok ? '全部通過（請目視確認：虛線＝步行、彩色實線＝各段、借／還標記位置正確）' : '有項目失敗，請看上方 FAIL');
+          return ok;
+        });
+      });
+    });
+  }
+
+  window.YouBikeTest = {
+    offline: offline, live: live, offline4c: offline4c, live4c: live4c,
+    offline4d: offline4d, live4d: live4d
+  };
 })();
