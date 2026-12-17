@@ -1,17 +1,20 @@
 /**
- * plans-chart.js —— 步驟 4d：方案折線圖（Chart.js）
+ * plans-chart.js —— 步驟 4d（4e 補強）：方案折線圖（Chart.js）
  *
  * X 軸 = 分鐘，Y 軸 = 累積公里（資料來自方案的 points：[[分鐘, 累積公里], ...]）。
  * 價格越貴顏色越深；下方有價格圖例。
  * 兩種顯示方式（可切換）：
  *   best  各價格最快：每個價格只畫耗時最短的一條
  *   price 目前價格全部：只畫目前價格的所有方案
- * 點折線上的資料點會呼叫 onSelect(planId)。
+ * 4e：點「資料點」或「線條上任何位置」（距離線段 8 px 內）都會呼叫 onSelect(planId)；
+ *     游標移到線上也會變成手指。
  *
  * 用法：
  *   var chart = new PlansChart(container, { onSelect: function (id) {}, chartLib: 可選 });
  *   chart.setPlans(plans);  chart.setMode('best'|'price');  chart.setPrice(10);
  *   chart.setSelected(id);  chart.destroy();
+ *   chart.hitTest(px, py)        畫布座標（CSS px）命中哪個方案，沒有回傳 null
+ *   chart.getPixelFor(分鐘, 公里) 資料座標 → 畫布座標 {x, y}（測試用）
  *
  * 相依：Chart.js（全域 Chart，或用 options.chartLib 注入）。
  */
@@ -19,6 +22,7 @@
   'use strict';
 
   var uid_ = 0;
+  var HIT_PX = 8;                                              // 點線時的容許距離（像素）
 
   /** 價格 → 顏色：同一色相，越貴亮度越低（越深） */
   function priceColors_(prices) {
@@ -31,6 +35,15 @@
       map[p] = 'hsl(210, 78%, ' + Math.round(L) + '%)';
     });
     return map;
+  }
+
+  /** 點到線段的最短距離（像素） */
+  function distToSeg_(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    var t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var cx = ax + t * dx, cy = ay + t * dy;
+    return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
   }
 
   function PlansChart(container, options) {
@@ -99,10 +112,13 @@
     this._render();
   };
 
+  /** 外部（表格、地圖）選取方案時呼叫；只重畫，不會再觸發 onSelect，避免來回呼叫 */
   PlansChart.prototype.setSelected = function (id) {
     this.selectedId = id || null;
     this._render();
   };
+
+  PlansChart.prototype.getSelected = function () { return this.selectedId; };
 
   PlansChart.prototype.getColor = function (price) { return this.colors[price] || '#1a73e8'; };
 
@@ -114,6 +130,39 @@
   /** 圖上實際的折線數（含補畫的選取方案）；Chart.js 未載入時為 0 */
   PlansChart.prototype.getDatasetCount = function () {
     return this.chart ? this.chart.data.datasets.length : 0;
+  };
+
+  /** 資料座標（分鐘, 公里）→ 畫布座標（CSS px） */
+  PlansChart.prototype.getPixelFor = function (minutes, km) {
+    if (!this.chart) return null;
+    return { x: this.chart.scales.x.getPixelForValue(minutes), y: this.chart.scales.y.getPixelForValue(km) };
+  };
+
+  /**
+   * 畫布座標命中哪個方案：先看每條折線的每一段線段，距離最近且 ≤ tol 像素者勝。
+   * 單點的折線則算到該點的距離。
+   * @return {string|null} planId
+   */
+  PlansChart.prototype.hitTest = function (px, py, tol) {
+    if (!this.chart || !this.chart.scales || !this.chart.scales.x || !this.chart.scales.y) return null;
+    var xs = this.chart.scales.x, ys = this.chart.scales.y;
+    var limit = tol == null ? HIT_PX : tol, best = null, bestD = limit;
+    this.chart.data.datasets.forEach(function (ds) {
+      var pts = ds.data || [], i, d;
+      if (pts.length === 1) {
+        var ox = xs.getPixelForValue(pts[0].x), oy = ys.getPixelForValue(pts[0].y);
+        d = Math.sqrt((px - ox) * (px - ox) + (py - oy) * (py - oy));
+        if (d <= bestD) { bestD = d; best = ds.planId; }
+        return;
+      }
+      for (i = 0; i < pts.length - 1; i++) {
+        d = distToSeg_(px, py,
+          xs.getPixelForValue(pts[i].x), ys.getPixelForValue(pts[i].y),
+          xs.getPixelForValue(pts[i + 1].x), ys.getPixelForValue(pts[i + 1].y));
+        if (d <= bestD) { bestD = d; best = ds.planId; }
+      }
+    });
+    return best;
   };
 
   PlansChart.prototype.destroy = function () {
@@ -181,10 +230,11 @@
     this.chart.update('none');
 
     var cur = this.price !== null ? this.price : this.prices[0];
+    var tail = '點折線（線上任何位置都可以），表格與地圖會跟著切換到該方案。';
     this.el.note.textContent = !this.plans.length ? '沒有可畫的方案。' :
       (this.mode === 'best'
-        ? '每個價格各畫最快的一條；點折線上的點，地圖會畫出該方案。'
-        : cur + ' 元的全部方案（' + vis.length + ' 條）；點折線上的點，地圖會畫出該方案。');
+        ? '每個價格各畫最快的一條；' + tail
+        : cur + ' 元的全部方案（' + vis.length + ' 條）；' + tail);
   };
 
   PlansChart.prototype._renderLegend = function () {
@@ -222,12 +272,19 @@
           }
         },
         onHover: function (evt, els) {
-          if (evt && evt.native && evt.native.target) evt.native.target.style.cursor = els.length ? 'pointer' : 'default';
+          if (!evt || !evt.native || !evt.native.target) return;
+          var over = (els && els.length) || self.hitTest(evt.x, evt.y) !== null;
+          evt.native.target.style.cursor = over ? 'pointer' : 'default';
         },
         onClick: function (evt, els, chart) {
-          if (!els || !els.length || !self.opt.onSelect) return;
-          var ds = chart.data.datasets[els[0].datasetIndex];
-          if (ds && ds.planId) self.opt.onSelect(ds.planId);
+          if (!self.opt.onSelect) return;
+          var id = null;
+          if (els && els.length) {                               // 先看是否點到資料點
+            var ds = chart.data.datasets[els[0].datasetIndex];
+            if (ds && ds.planId) id = ds.planId;
+          }
+          if (!id) id = self.hitTest(evt.x, evt.y);             // 再看是否點在線段上
+          if (id) self.opt.onSelect(id);
         }
       }
     });
